@@ -1,0 +1,170 @@
+// Package state holds branch-local views. Published views are immutable.
+// A ChangeSet retains the previous root, including absent and expired keys.
+package state
+
+import (
+	"encoding/binary"
+	"errors"
+	"math/big"
+
+	"galben.org/node/internal/block"
+	"galben.org/node/internal/identity"
+	"galben.org/node/internal/monetary"
+	"galben.org/node/internal/poas/asr"
+	"galben.org/node/internal/protocol"
+	"galben.org/node/internal/storage"
+	"galben.org/node/internal/storage/memory"
+	"galben.org/node/internal/transaction"
+)
+
+type Address = identity.Address
+type Amount = monetary.Amount
+type Hash = [block.HashSize]byte
+type ID = [transaction.HashSize]byte
+
+var (
+	ErrContext      = errors.New("missing branch context")
+	ErrParent       = errors.New("unexpected parent or height")
+	ErrConservation = errors.New("monetary conservation failed")
+	ErrHistory      = errors.New("non-increasing timestamp")
+	ErrBalance      = errors.New("insufficient funds")
+	ErrReserve      = errors.New("unknown or insufficient genesis reserve")
+	ErrStake        = errors.New("invalid stake")
+	ErrReward       = errors.New("incorrect fee payment or subsidy")
+	ErrDuplicate    = errors.New("duplicate transaction")
+)
+
+const (
+	balance    = "b"
+	reserve    = "g"
+	deposit    = "d"
+	reward     = "r"
+	transfer   = "t"
+	withdrawal = "w"
+	expiry     = "x"
+	fee        = "f"
+)
+
+func heightKey(h uint64) string                  { return string(binary.BigEndian.AppendUint64(nil, h)) }
+func accountKey(prefix string, a Address) string { return prefix + string(a[:]) }
+
+type headerRecord struct {
+	header block.Header
+	hash   Hash
+}
+
+type View struct {
+	changed map[string]struct{}
+	config  protocol.NetworkConfig
+	height  uint64
+	tip     Hash
+	work    *big.Int
+	records storage.View[Amount]
+	headers storage.View[*headerRecord]
+	totals  totals
+}
+
+func (v *View) Height() uint64                 { return v.height }
+func (v *View) Tip() Hash                      { return v.tip }
+func (v *View) Config() protocol.NetworkConfig { return v.config }
+func (v *View) Work() *big.Int                 { return new(big.Int).Set(v.work) }
+func (v *View) Header(height uint64) (block.Header, bool) {
+	r, ok := v.headers.Get(heightKey(height))
+	if !ok {
+		return block.Header{}, false
+	}
+	return r.header, true
+}
+func (v *View) Balance(a Address) Amount     { n, _ := v.records.Get(accountKey(balance, a)); return n }
+func (v *View) Reserve(id ID) (Amount, bool) { return v.records.Get(reserve + string(id[:])) }
+
+func (v *View) set(k string, n Amount) {
+	if n == (Amount{}) {
+		v.records = v.records.Delete(k)
+	} else {
+		v.records = v.records.Put(k, n)
+	}
+}
+
+// Ancestors returns exactly the challenges for a child of this view.
+func (v *View) Ancestors() ([]asr.Ancestor, error) {
+	start, count := asr.Window(v.height + 1)
+	out := make([]asr.Ancestor, count)
+	for i := range out {
+		h := start + uint64(i)
+		r, ok := v.headers.Get(heightKey(h))
+		if !ok {
+			return nil, ErrContext
+		}
+		out[i] = asr.Ancestor{Height: h, Hash: r.hash, PreviousBlockHash: r.header.PreviousBlockHash}
+	}
+	return out, nil
+}
+
+func feeKey(h uint64) string { return fee + heightKey(h%monetary.SubsidyFeeWindow) }
+func (v *View) FeeHistory() ([]Amount, error) {
+	count := min(v.height, uint64(monetary.SubsidyFeeWindow))
+	out := make([]Amount, count)
+	for i := range out {
+		h := v.height - count + 1 + uint64(i)
+		n, ok := v.records.Get(feeKey(h))
+		if !ok {
+			return nil, ErrContext
+		}
+		out[i] = n
+	}
+	return out, nil
+}
+
+// Initial is called only after verifying the configured original genesis.
+func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
+	if b == nil || b.Hash != cfg.GenesisBlockHash || b.Header.Height != 0 {
+		return nil, ErrParent
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	h := b.Header
+	if h.PreviousBlockHash != (Hash{}) || h.FirstBlockHash != (Hash{}) || h.ActivityProof != ([asr.ActivityProofSize]byte{}) || h.PowTarget != ([block.TargetSize]byte{}) || h.Nonce != ([block.NonceSize]byte{}) {
+		return nil, block.ErrFormat
+	}
+	if err := protocol.BlockInterval(block.MinimumBlockInterval).CheckGenesis(h.Timestamp, h.ActivationTimestamp); err != nil {
+		return nil, err
+	}
+	if err := b.Verify(cfg.ChainID); err != nil {
+		return nil, err
+	}
+	v := &View{config: cfg, tip: b.Hash, work: new(big.Int), records: memory.New[Amount](), headers: memory.New[*headerRecord](), totals: newTotals()}
+	v.headers = v.headers.Put(heightKey(0), &headerRecord{b.Header, b.Hash})
+	ctx := b.Header.Context(cfg.ChainID)
+	for _, tx := range b.Body {
+		id, err := ctx.Hash(tx)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := v.Reserve(id); ok {
+			return nil, ErrDuplicate
+		}
+		amount := tx.(*transaction.GenesisIssuance).Amount
+		v.records = v.records.Put(reserve+string(id[:]), amount)
+		v.totals.reserved.Add(v.totals.reserved, amount.Units())
+	}
+	v.totals.issued.SetInt64(monetary.GenesisTotalAmount)
+	if err := v.Audit(); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+type ChangeSet struct{ before, after *View }
+
+func (c *ChangeSet) Parent() *View { return c.before }
+func (c *ChangeSet) Result() *View { return c.after }
+func (c *ChangeSet) Revert(current *View) (*View, error) {
+	if c.after == nil || c.after != current {
+		return nil, ErrParent
+	}
+	return c.before, nil
+}
+
+func prefixEnd(prefix string) string { return string([]byte{prefix[0] + 1}) }
