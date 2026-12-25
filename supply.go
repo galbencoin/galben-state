@@ -12,6 +12,7 @@ func (t totals) copy() totals {
 	return totals{clone(t.issued), clone(t.available), clone(t.locked), clone(t.immature), clone(t.reserved)}
 }
 
+// comment test
 type Supply struct {
 	TotalSupply, NetSupply, BurnedSupply, RemainingGenesisSupply     *big.Int
 	CirculatingSupply, AvailableSupply, LockedSupply, ImmatureSupply *big.Int
