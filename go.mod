@@ -6,7 +6,7 @@ require (
 	galben.org/node/internal/crypto v0.0.0 // indirect
 	galben.org/node/internal/poas/pow v0.0.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
 
 require (
