@@ -88,7 +88,7 @@ func (v *View) set(k string, n Amount) {
 
 // Ancestors returns exactly the challenges for a child of this view.
 func (v *View) Ancestors() ([]asr.Ancestor, error) {
-	start, count := asr.Window(v.height + 1)
+	start, count := asr.WindowSize(block.RulesFor(v.config).ASRWindow).Window(v.height + 1)
 	out := make([]asr.Ancestor, count)
 	for i := range out {
 		h := start + uint64(i)
@@ -120,6 +120,9 @@ func (v *View) FeeHistory() ([]Amount, error) {
 func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 	if b == nil || b.Hash != cfg.GenesisBlockHash || b.Header.Height != 0 {
 		return nil, ErrParent
+	}
+	if err := block.ValidateRules(block.RulesFor(cfg)); err != nil {
+		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

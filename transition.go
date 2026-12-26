@@ -86,7 +86,7 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 	if b == nil || v.height == math.MaxUint64 || b.Header.Height != v.height+1 || b.Header.PreviousBlockHash != v.tip {
 		return nil, ErrParent
 	}
-	if err := b.CheckBody(); err != nil {
+	if err := b.CheckBodyWithRules(block.RulesFor(v.config)); err != nil {
 		return nil, err
 	}
 	next := *v
@@ -122,7 +122,7 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 func (t *Transition) Fees() Amount { return t.fees }
 
 func (t *Transition) CheckStake() error {
-	required, err := pos.RequiredStake(t.block.Header.Height)
+	required, err := pos.RequiredStakeFrom(t.block.Header.Height, block.RulesFor(t.parent.config).StakeActivationHeight)
 	if err != nil {
 		return err
 	}
@@ -165,7 +165,7 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	b := t.block
 	h := b.Header.Height
 	if t.stake.Sign() > 0 {
-		release, err := pos.ReleaseHeight(h)
+		release, err := pos.ReleaseAfter(h, block.RulesFor(v.config).StakeLockBlocks)
 		if err != nil {
 			return nil, err
 		}

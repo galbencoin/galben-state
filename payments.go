@@ -71,11 +71,28 @@ func (v *View) mature(h uint64) error {
 
 type Account struct{ AvailableBalance, LockedBalance, ImmatureBalance Amount }
 
+// NextFunds includes only the credits that mature before the next block.
+func (v *View) NextFunds(a Address) *big.Int {
+	key := heightKey(v.height+1) + string(a[:])
+	stake, _ := v.records.Get(deposit + key)
+	immature, _ := v.records.Get(reward + key)
+	return monetary.Sum(v.Balance(a), stake, immature)
+}
+
 func (v *View) Account(a Address) Account {
 	out := Account{AvailableBalance: v.Balance(a)}
-	for kind, dst := range map[string]*Amount{deposit: &out.LockedBalance, reward: &out.ImmatureBalance} {
-		// Both maturity intervals in version 1 are one block.
-		*dst, _ = v.records.Get(kind + heightKey(v.height+1) + string(a[:]))
+	key := heightKey(v.height+1) + string(a[:])
+	out.ImmatureBalance, _ = v.records.Get(reward + key)
+	if v.config.Rules.StakeLockBlocks <= 1 {
+		out.LockedBalance, _ = v.records.Get(deposit + key)
+	} else {
+		// Scan actual deposits, never an operator-supplied range of heights.
+		v.records.Range(deposit, prefixEnd(deposit), func(k string, n Amount) bool {
+			if Address([]byte(k[9:])) == a {
+				out.LockedBalance, _ = out.LockedBalance.Add(n)
+			}
+			return true
+		})
 	}
 	return out
 }
