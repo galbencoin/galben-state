@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math/big"
 
+	"galben.org/node/internal/block"
 	"galben.org/node/internal/monetary"
 )
 
@@ -83,7 +84,7 @@ func (v *View) Account(a Address) Account {
 	out := Account{AvailableBalance: v.Balance(a)}
 	key := heightKey(v.height+1) + string(a[:])
 	out.ImmatureBalance, _ = v.records.Get(reward + key)
-	if v.config.Rules.StakeLockBlocks <= 1 {
+	if block.RulesFor(v.config).StakeLockBlocks <= 1 {
 		out.LockedBalance, _ = v.records.Get(deposit + key)
 	} else {
 		// Scan actual deposits, never an operator-supplied range of heights.
