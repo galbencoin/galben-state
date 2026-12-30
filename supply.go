@@ -12,7 +12,10 @@ func (t totals) copy() totals {
 	return totals{clone(t.issued), clone(t.available), clone(t.locked), clone(t.immature), clone(t.reserved)}
 }
 
-// comment test
+// Supply lists monetary totals in minimum units. NetSupply equals TotalSupply
+// because nothing is burned. CirculatingSupply adds AvailableSupply and
+// ImmatureSupply. It excludes LockedSupply, held in stake deposits, and
+// RemainingGenesisSupply, not yet withdrawn from the genesis reserves.
 type Supply struct {
 	TotalSupply, NetSupply, BurnedSupply, RemainingGenesisSupply     *big.Int
 	CirculatingSupply, AvailableSupply, LockedSupply, ImmatureSupply *big.Int

@@ -40,11 +40,13 @@ Transfer timestamps must increase for each sender, and withdrawal timestamps for
 
 `Metadata`, `Walk` and `ChangedKeys` expose the data that a store needs. `Restore` rebuilds a view from previously validated records, checks the header chain and audits the balances. `UndoData` records the previous value of every changed key, including its absence, and `Undo` applies it.
 
+`ChangedKeys` and `UndoData` need the view returned by `Finish`. A view from `Restore` or `Undo` does not know which keys its last block changed: its `ChangedKeys` list is empty and `UndoData` returns `ErrContext`. The parent passed to `UndoData` can be any view of the previous height.
+
 ## Errors
 
 | Error | Cause |
 | --- | --- |
-| `ErrContext` | Missing branch data |
+| `ErrContext` | Missing branch data, or undo data requested from a view without change tracking |
 | `ErrParent` | Unexpected parent or height |
 | `ErrBalance` | Insufficient funds |
 | `ErrReserve` | Unknown issuance or insufficient genesis reserve |

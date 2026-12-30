@@ -1,6 +1,7 @@
 package state
 
 import (
+	"galben.org/node/internal/protocol"
 	"galben.org/node/internal/storage/memory"
 	"testing"
 )
@@ -67,5 +68,48 @@ func TestRollingFeesAndAudit(t *testing.T) {
 	v.records = v.records.Put(accountKey(balance, Address{0xff}), Amount{15: 1})
 	if v.Audit() != ErrConservation {
 		t.Fatal("inconsistent balances")
+	}
+}
+
+func TestCleanupLimit(t *testing.T) {
+	v := &View{records: memory.New[Amount]()}
+	for i := range 5 {
+		if err := v.advance(accountKey(transfer, Address{byte(i + 1)}), 1, uint64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() (n int) {
+		v.records.Range("", "\xff", func(string, Amount) bool { n++; return true })
+		return n
+	}
+	v.height = 4
+	// Each history has one index entry. The oldest are removed first.
+	for _, want := range []int{6, 2, 2} {
+		v.cleanup(2)
+		if got := count(); got != want {
+			t.Fatal("records left", got, want)
+		}
+	}
+	if h, ok := v.TransferHistory(Address{5}); !ok || h.ExpiryHeight != 5 {
+		t.Fatal("active history removed")
+	}
+}
+
+func TestFinishRemovesExpiredHistory(t *testing.T) {
+	f := setup(t, protocol.BlockRules{})
+	a := Address{2}
+	k := accountKey(withdrawal, a)
+	v := f.next(t, f.initial, f.withdraw(0, 1, 2, a, 10_000))
+	if _, ok := v.records.Get(k); !ok {
+		t.Fatal("missing history")
+	}
+	closed := f.next(t, v)
+	for _, key := range []string{k, expiry + heightKey(2) + k} {
+		if _, ok := closed.records.Get(key); ok {
+			t.Fatal("expired record kept")
+		}
+	}
+	if _, ok := v.WithdrawalHistory(a); !ok {
+		t.Fatal("cleanup changed the parent")
 	}
 }

@@ -46,6 +46,9 @@ func (v *View) Walk(fn func(Record) error) error {
 	return err
 }
 
+// ChangedKeys lists the keys written by the block that produced this view.
+// Only a view returned by Finish tracks them. For any other view the list is
+// empty, which does not mean that nothing changed.
 func (v *View) ChangedKeys() []string {
 	keys := make([]string, 0, len(v.changed))
 	for k := range v.changed {
@@ -180,6 +183,8 @@ func ReadRecord(r io.Reader) (Record, error) {
 }
 
 // UndoData records the parent's old value (including absence) exactly once.
+// It requires the view returned by Finish. A view from Restore or Undo has no
+// record of its changes, so it returns ErrContext instead of partial data.
 func (v *View) UndoData(parent *View) ([]byte, error) {
 	if parent == nil || v.height != parent.height+1 {
 		return nil, ErrParent
@@ -187,6 +192,9 @@ func (v *View) UndoData(parent *View) ([]byte, error) {
 	h, ok := v.Header(v.height)
 	if !ok || h.PreviousBlockHash != parent.tip {
 		return nil, ErrParent
+	}
+	if v.changed == nil {
+		return nil, ErrContext
 	}
 	buf := bytes.NewBuffer(parent.Metadata())
 	for _, k := range v.ChangedKeys() {
