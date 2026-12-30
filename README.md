@@ -56,10 +56,80 @@ Transfer timestamps must increase for each sender, and withdrawal timestamps for
 | `ErrDuplicate` | Duplicate transaction |
 | `ErrConservation` | Inconsistent monetary totals or records |
 
+## Flow
+
+```text
+parent View
+  -> Prepare       release mature funds, run every entry, apply net balance changes
+  -> CheckStake    deposits against the minimum for the height
+  -> CheckRewards  exact subsidy and fee payment
+  -> Finish        schedule deposit and rewards, audit totals, add header and work
+  -> ChangeSet     Parent() and Result()
+```
+
+Nothing is published until `Finish` returns. If a step fails, the caller drops the transition and the parent view remains valid.
+
+## Ports and adapters
+
+| Port | Direction | Adapter |
+| --- | --- | --- |
+| `storage.View[V]` from `galben-storage` | Outbound | `memory.New` from `galben-storage-memory`, for records and headers |
+| `Restore(cfg, meta, header, scan)` | Outbound, as functions | `galben-storage-disk` passes functions that read headers and records from its database |
+| `Record`, `Walk`, `ChangedKeys`, `UndoData` | Inbound | `galben-storage-disk` and `galben-ledger` read the data to persist after each block |
+
+| Consumer | Uses |
+| --- | --- |
+| `galben-validation` | Runs the transition as part of the full block validation |
+| `galben-mempool`, `galben-mining` | Read balances, histories, fees and ancestors of the active view |
+| `galben-genesis` | Creates the first view with `Initial` |
+| `galben-ledger` | Publishes the active view and reverts blocks |
+
+Keys in storage start with one byte that identifies the record: `b` balance, `g` genesis reserve, `d` deposit, `r` reward, `t` transfer history, `w` withdrawal history, `x` expiry index and `f` block fees.
+
+## Example
+
+This function runs a transition on its own. It does not replace the validation of signatures and proofs:
+
+```go
+package state_test
+
+import (
+	"galben.org/node/internal/block"
+	"galben.org/node/internal/state"
+)
+
+func apply(parent *state.View, b *block.Block) (*state.View, error) {
+	t, err := parent.Prepare(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.CheckStake(); err != nil {
+		return nil, err
+	}
+	if err := t.CheckRewards(); err != nil {
+		return nil, err
+	}
+	changes, err := t.Finish()
+	if err != nil {
+		return nil, err
+	}
+	return changes.Result(), nil
+}
+```
+
 ## Requirements
 
 - Go 1.27.4 or later, as specified in `go.mod`.
 - The Galben module versions pinned in `go.mod`, from the module cache or a configured proxy. To work on several modules together, add their sibling checkouts to a local Go workspace.
+
+## Build
+
+This is a library, so `go build` only checks that it compiles. Build it once for each profile:
+
+```sh
+go build ./...
+go build -tags=testnet ./...
+```
 
 ## Testing
 

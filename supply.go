@@ -2,12 +2,18 @@ package state
 
 import "math/big"
 
+// totals holds the running counters of a view. Their integers are modified in
+// place, so each new view needs its own copy.
 type totals struct{ issued, available, locked, immature, reserved *big.Int }
 
 func newTotals() totals {
 	return totals{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
 }
+
+// clone returns an independent copy of n.
 func clone(n *big.Int) *big.Int { return new(big.Int).Set(n) }
+
+// copy duplicates every counter before a transition changes them.
 func (t totals) copy() totals {
 	return totals{clone(t.issued), clone(t.available), clone(t.locked), clone(t.immature), clone(t.reserved)}
 }
@@ -21,11 +27,15 @@ type Supply struct {
 	CirculatingSupply, AvailableSupply, LockedSupply, ImmatureSupply *big.Int
 }
 
+// Supply returns independent copies of the current monetary totals.
 func (v *View) Supply() Supply {
 	t := v.totals.copy()
 	circulating := new(big.Int).Add(t.available, t.immature)
 	return Supply{t.issued, clone(t.issued), new(big.Int), t.reserved, circulating, t.available, t.locked, t.immature}
 }
+
+// check verifies that no category is negative and that all issued units are
+// in exactly one category.
 func (t totals) check() error {
 	sum := new(big.Int)
 	for _, n := range []*big.Int{t.available, t.locked, t.immature, t.reserved} {

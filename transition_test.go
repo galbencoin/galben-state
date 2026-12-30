@@ -1,3 +1,5 @@
+// Application of blocks: payments, stake, rewards and reversal.
+
 package state
 
 import (

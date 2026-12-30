@@ -8,6 +8,8 @@ import (
 	"galben.org/node/internal/monetary"
 )
 
+// addBalance applies a signed change to an account and to the available
+// total.
 func (v *View) addBalance(a Address, delta *big.Int) error {
 	n := v.Balance(a).Units()
 	n.Add(n, delta)
@@ -23,10 +25,14 @@ func (v *View) addBalance(a Address, delta *big.Int) error {
 	return nil
 }
 
+// schedule adds an amount that becomes available at height h. The kind is
+// deposit or reward, and each one has its own running total.
 func (v *View) schedule(kind string, h uint64, a Address, n Amount) error {
 	if n == (Amount{}) {
 		return nil
 	}
+	// The height goes first in the key, so due buckets are found with a range
+	// scan.
 	k := kind + heightKey(h) + string(a[:])
 	prev, _ := v.records.Get(k)
 	sum, err := prev.Add(n)
@@ -43,6 +49,8 @@ func (v *View) schedule(kind string, h uint64, a Address, n Amount) error {
 }
 
 // Process only the due buckets, before checking PoS funding or spending.
+// mature moves every deposit and reward due at height h to its account
+// balance.
 func (v *View) mature(h uint64) error {
 	for _, kind := range []string{deposit, reward} {
 		var err error
@@ -70,6 +78,7 @@ func (v *View) mature(h uint64) error {
 	return nil
 }
 
+// Account groups the balances of one address by the moment they can be spent.
 type Account struct{ AvailableBalance, LockedBalance, ImmatureBalance Amount }
 
 // NextFunds includes only the credits that mature before the next block.
@@ -80,10 +89,13 @@ func (v *View) NextFunds(a Address) *big.Int {
 	return monetary.Sum(v.Balance(a), stake, immature)
 }
 
+// Account returns the balances of a at this height.
 func (v *View) Account(a Address) Account {
 	out := Account{AvailableBalance: v.Balance(a)}
 	key := heightKey(v.height+1) + string(a[:])
 	out.ImmatureBalance, _ = v.records.Get(reward + key)
+	// With a lock of one block, all deposits of an account are in a single
+	// bucket.
 	if block.RulesFor(v.config).StakeLockBlocks <= 1 {
 		out.LockedBalance, _ = v.records.Get(deposit + key)
 	} else {
@@ -98,6 +110,7 @@ func (v *View) Account(a Address) Account {
 	return out
 }
 
+// withdraw takes n units from the genesis issuance identified by id.
 func (v *View) withdraw(id ID, n Amount) error {
 	left, ok := v.Reserve(id)
 	if !ok || left.Cmp(n) < 0 {

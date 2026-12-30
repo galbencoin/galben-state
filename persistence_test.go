@@ -1,3 +1,5 @@
+// Undo data, restoration and encoding of the records.
+
 package state
 
 import (

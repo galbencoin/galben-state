@@ -18,11 +18,13 @@ import (
 	"galben.org/node/internal/transaction"
 )
 
+// Shorter names for the types used in keys and records.
 type Address = identity.Address
 type Amount = monetary.Amount
 type Hash = [block.HashSize]byte
 type ID = [transaction.HashSize]byte
 
+// Errors that classify a rejected block or transaction.
 var (
 	ErrContext      = errors.New("missing branch context")
 	ErrParent       = errors.New("unexpected parent or height")
@@ -35,6 +37,8 @@ var (
 	ErrDuplicate    = errors.New("duplicate transaction")
 )
 
+// One-byte key prefixes. They separate the record types and keep each type
+// contiguous for range scans.
 const (
 	balance    = "b"
 	reserve    = "g"
@@ -46,6 +50,7 @@ const (
 	fee        = "f"
 )
 
+// Heights are encoded in big-endian order so that keys sort numerically.
 func heightKey(h uint64) string                  { return string(binary.BigEndian.AppendUint64(nil, h)) }
 func accountKey(prefix string, a Address) string { return prefix + string(a[:]) }
 
@@ -67,6 +72,7 @@ type headerRecord struct {
 	hash                Hash
 }
 
+// newHeaderRecord copies a header into its compact form.
 func newHeaderRecord(h *block.Header, hash Hash) *headerRecord {
 	return &headerRecord{
 		publicKey: unique.Make(h.PublicKey), version: h.Version, transactionCount: h.TransactionCount,
@@ -76,6 +82,7 @@ func newHeaderRecord(h *block.Header, hash Hash) *headerRecord {
 	}
 }
 
+// header rebuilds the original header.
 func (r *headerRecord) header() block.Header {
 	return block.Header{
 		PublicKey: r.publicKey.Value(), Version: r.version, TransactionCount: r.transactionCount,
@@ -85,6 +92,8 @@ func (r *headerRecord) header() block.Header {
 	}
 }
 
+// View is the complete state of one branch at one height. It is immutable
+// once published, and children share its trees.
 type View struct {
 	changed map[string]struct{}
 	config  protocol.NetworkConfig
@@ -96,10 +105,14 @@ type View struct {
 	totals  totals
 }
 
+// Height, Tip, Config and Work return the position of the view. Work returns
+// a copy that the caller can modify.
 func (v *View) Height() uint64                 { return v.height }
 func (v *View) Tip() Hash                      { return v.tip }
 func (v *View) Config() protocol.NetworkConfig { return v.config }
 func (v *View) Work() *big.Int                 { return new(big.Int).Set(v.work) }
+
+// Header returns the header of this branch at the given height.
 func (v *View) Header(height uint64) (block.Header, bool) {
 	r, ok := v.headers.Get(heightKey(height))
 	if !ok {
@@ -107,9 +120,13 @@ func (v *View) Header(height uint64) (block.Header, bool) {
 	}
 	return r.header(), true
 }
+
+// Balance returns the spendable balance. Reserve returns the units left in a
+// genesis issuance.
 func (v *View) Balance(a Address) Amount     { n, _ := v.records.Get(accountKey(balance, a)); return n }
 func (v *View) Reserve(id ID) (Amount, bool) { return v.records.Get(reserve + string(id[:])) }
 
+// set stores a balance and removes the entry when it reaches zero.
 func (v *View) set(k string, n Amount) {
 	if n == (Amount{}) {
 		v.records = v.records.Delete(k)
@@ -133,7 +150,12 @@ func (v *View) Ancestors() ([]asr.Ancestor, error) {
 	return out, nil
 }
 
+// feeKey maps a height to a slot in a circular window, so old fee totals are
+// overwritten without a separate deletion.
 func feeKey(h uint64) string { return fee + heightKey(h%monetary.SubsidyFeeWindow) }
+
+// FeeHistory returns the fee totals of the last blocks in ascending height
+// order. The list is shorter than the window near genesis.
 func (v *View) FeeHistory() ([]Amount, error) {
 	count := min(v.height, uint64(monetary.SubsidyFeeWindow))
 	out := make([]Amount, count)
@@ -160,6 +182,7 @@ func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 		return nil, err
 	}
 	h := b.Header
+	// Genesis has no parent, activity proof or proof of work.
 	if h.PreviousBlockHash != (Hash{}) || h.FirstBlockHash != (Hash{}) || h.ActivityProof != ([asr.ActivityProofSize]byte{}) || h.PowTarget != ([block.TargetSize]byte{}) || h.Nonce != ([block.NonceSize]byte{}) {
 		return nil, block.ErrFormat
 	}
@@ -171,6 +194,7 @@ func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 	}
 	v := &View{config: cfg, tip: b.Hash, work: new(big.Int), records: memory.New[Amount](), headers: memory.New[*headerRecord](), totals: newTotals()}
 	v.headers = v.headers.Put(heightKey(0), newHeaderRecord(&b.Header, b.Hash))
+	// Each issuance becomes a reserve that withdrawals can spend.
 	ctx := b.Header.Context(cfg.ChainID)
 	for _, tx := range b.Body {
 		id, err := ctx.Hash(tx)
@@ -191,10 +215,14 @@ func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 	return v, nil
 }
 
+// ChangeSet links a validated block's parent view with the resulting view.
 type ChangeSet struct{ before, after *View }
 
+// Parent returns the view before the block and Result the view after it.
 func (c *ChangeSet) Parent() *View { return c.before }
 func (c *ChangeSet) Result() *View { return c.after }
+
+// Revert returns the parent view if current is the result of this change.
 func (c *ChangeSet) Revert(current *View) (*View, error) {
 	if c.after == nil || c.after != current {
 		return nil, ErrParent
@@ -202,4 +230,5 @@ func (c *ChangeSet) Revert(current *View) (*View, error) {
 	return c.before, nil
 }
 
+// prefixEnd returns the exclusive upper bound of a one-byte prefix.
 func prefixEnd(prefix string) string { return string([]byte{prefix[0] + 1}) }

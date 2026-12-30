@@ -1,5 +1,7 @@
 //go:build testnet
 
+// Stake lock with experimental rules.
+
 package state
 
 import (

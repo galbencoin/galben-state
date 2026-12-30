@@ -1,3 +1,5 @@
+// Expiry of the payment history and rotation of the fee window.
+
 package state
 
 import (

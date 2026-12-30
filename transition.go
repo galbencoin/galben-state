@@ -24,21 +24,29 @@ type Transition struct {
 	subsidy          Amount
 }
 
+// delta returns the accumulated balance change of a, creating it if needed.
 func (t *Transition) delta(a Address) *big.Int {
 	if t.deltas[a] == nil {
 		t.deltas[a] = new(big.Int)
 	}
 	return t.deltas[a]
 }
+
+// credit adds n to the pending change of a.
 func (t *Transition) credit(a Address, n Amount) {
 	d := t.delta(a)
 	d.Add(d, n.Units())
 }
+
+// debit subtracts n from the pending change of a.
 func (t *Transition) debit(a Address, n Amount) {
 	d := t.delta(a)
 	d.Sub(d, n.Units())
 }
 
+// transferFunds records a transfer or batch transfer. Balances are not
+// checked here, because later credits in the same block can cover the
+// payment.
 func (t *Transition) transferFunds(key identity.PublicKey, ts, until uint64, rs []transaction.Recipient, fee Amount) error {
 	a := identity.DeriveAddress(key)
 	if err := t.next.advance(accountKey(transfer, a), ts, until); err != nil {
@@ -52,6 +60,8 @@ func (t *Transition) transferFunds(key identity.PublicKey, ts, until uint64, rs 
 	return nil
 }
 
+// entry applies the effects of one transaction. Subsidy and fee payments are
+// handled later by CheckRewards and Finish.
 func (t *Transition) entry(tx transaction.Transaction) error {
 	switch x := tx.(type) {
 	case *transaction.Transfer:
@@ -68,6 +78,7 @@ func (t *Transition) entry(tx transaction.Transaction) error {
 		t.credit(x.RecipientAddress, x.Amount)
 	case *transaction.StakeDeposit:
 		a := identity.DeriveAddress(x.SenderPublicKey)
+		// All deposits in a block must come from the same account.
 		if t.stake.Sign() > 0 && t.staker != a {
 			return ErrStake
 		}
@@ -89,6 +100,7 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 	if err := b.CheckBodyWithRules(block.RulesFor(v.config)); err != nil {
 		return nil, err
 	}
+	// Work on a shallow copy with its own counters and key tracking.
 	next := *v
 	next.changed = make(map[string]struct{})
 	next.records = tracked{v.records, next.changed}
@@ -96,6 +108,7 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 	if err := next.mature(b.Header.Height); err != nil {
 		return nil, err
 	}
+	// Balance changes accumulate in deltas and are applied once at the end.
 	t := &Transition{parent: v, next: &next, block: b, deltas: make(map[Address]*big.Int)}
 	fees, err := transaction.TotalFees(b.Body)
 	if err != nil {
@@ -107,6 +120,8 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 			return nil, err
 		}
 	}
+	// The balance still excludes the payments of this block, so the staker
+	// must own the deposit and its fee in advance.
 	if next.Balance(t.staker).Units().Cmp(&t.stakeCost) < 0 {
 		return nil, ErrStake
 	}
@@ -119,8 +134,10 @@ func (v *View) Prepare(b *block.Block) (*Transition, error) {
 	return t, nil
 }
 
+// Fees returns the total fees paid by the transactions of the block.
 func (t *Transition) Fees() Amount { return t.fees }
 
+// CheckStake compares the deposits with the minimum for this height.
 func (t *Transition) CheckStake() error {
 	required, err := pos.RequiredStakeFrom(t.block.Header.Height, block.RulesFor(t.parent.config).StakeActivationHeight)
 	if err != nil {
@@ -132,8 +149,11 @@ func (t *Transition) CheckStake() error {
 	return nil
 }
 
+// CheckRewards requires the exact subsidy and fee payments. It must run
+// before Finish, which uses the subsidy recorded here.
 func (t *Transition) CheckRewards() error {
 	h := t.block.Header.Height
+	// The fee history is only needed after the first complete window.
 	var history []Amount
 	if h > monetary.SubsidyFeeWindow {
 		var err error
@@ -153,6 +173,8 @@ func (t *Transition) CheckRewards() error {
 	return nil
 }
 
+// Finish schedules the deposit and the rewards, closes the block and returns
+// the change. The transition cannot be used again.
 func (t *Transition) Finish() (*ChangeSet, error) {
 	if t.next == nil || t.subsidy == (Amount{}) {
 		return nil, ErrReward
@@ -160,6 +182,7 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	if err := t.CheckStake(); err != nil {
 		return nil, err
 	}
+	// Detach the working view so that a second call fails.
 	v := t.next
 	t.next = nil
 	b := t.block
@@ -187,6 +210,7 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	if err := v.schedule(reward, maturity, b.Body[1].(*transaction.FeePayment).RecipientAddress, t.fees); err != nil {
 		return nil, err
 	}
+	// Only the subsidy creates new units. Fees change hands.
 	v.totals.issued.Add(v.totals.issued, t.subsidy.Units())
 	if err := v.totals.check(); err != nil {
 		return nil, err
@@ -200,6 +224,8 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	v.headers = v.headers.Put(heightKey(h), newHeaderRecord(&b.Header, b.Hash))
 	v.records = v.records.Put(feeKey(h), t.fees)
 	v.cleanup(block.MaxTransactionsPerBlock)
+	// Remove the tracking wrapper. The published view keeps the plain tree
+	// and the set of changed keys.
 	v.records = v.records.(tracked).View
 	return &ChangeSet{before: t.parent, after: v}, nil
 }

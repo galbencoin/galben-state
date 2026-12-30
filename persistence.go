@@ -21,25 +21,32 @@ type tracked struct {
 	keys map[string]struct{}
 }
 
+// Put records the key and returns a tracked view that shares the same key
+// set.
 func (t tracked) Put(k string, n Amount) storage.View[Amount] {
 	t.keys[k] = struct{}{}
 	t.View = t.View.Put(k, n)
 	return t
 }
 
+// Delete records the key even if it was not present.
 func (t tracked) Delete(k string) storage.View[Amount] {
 	t.keys[k] = struct{}{}
 	t.View = t.View.Delete(k)
 	return t
 }
 
+// Record is one state entry in storage form. Present is false for a deletion.
 type Record struct {
 	Key     string
 	Value   Amount
 	Present bool
 }
 
+// Record returns the stored value of k, or its absence.
 func (v *View) Record(k string) Record { n, ok := v.records.Get(k); return Record{k, n, ok} }
+
+// Walk visits every entry in key order and stops at the first error.
 func (v *View) Walk(fn func(Record) error) error {
 	var err error
 	v.records.Range("", "\xff", func(k string, n Amount) bool { err = fn(Record{k, n, true}); return err == nil })
@@ -62,10 +69,13 @@ func (v *View) ChangedKeys() []string {
 // total v1 issuance is below 2^128, even at the last representable height.
 const MetadataSize = 8 + 64 + 80 + 5*16
 
+// Metadata encodes height, tip, accumulated work and monetary totals.
 func (v *View) Metadata() []byte {
 	data := make([]byte, MetadataSize)
 	binary.BigEndian.PutUint64(data, v.height)
 	copy(data[8:], v.tip[:])
+	// Work fits in 80 bytes: at most 72 bytes per block, plus 8 bytes for the
+	// largest number of blocks.
 	v.work.FillBytes(data[72:152])
 	for i, n := range []*big.Int{v.totals.issued, v.totals.available, v.totals.locked, v.totals.immature, v.totals.reserved} {
 		n.FillBytes(data[152+i*16 : 168+i*16])
@@ -73,6 +83,7 @@ func (v *View) Metadata() []byte {
 	return data
 }
 
+// loadMetadata reverses Metadata and checks that the totals add up.
 func (v *View) loadMetadata(data []byte) error {
 	if len(data) != MetadataSize {
 		return ErrConservation
@@ -93,6 +104,7 @@ func Restore(cfg protocol.NetworkConfig, meta []byte, header func(uint64) (block
 	if err := v.loadMetadata(meta); err != nil {
 		return nil, err
 	}
+	// Rebuild the header index and verify every link from genesis to the tip.
 	var last Hash
 	for i := uint64(0); ; i++ {
 		h, err := header(i)
@@ -122,6 +134,8 @@ func Restore(cfg protocol.NetworkConfig, meta []byte, header func(uint64) (block
 		v.records = v.records.Put(r.Key, r.Value)
 		return nil
 	})
+	// Totals come from the metadata. Audit compares them with the loaded
+	// records.
 	if err != nil {
 		return nil, err
 	}
@@ -131,23 +145,29 @@ func Restore(cfg protocol.NetworkConfig, meta []byte, header func(uint64) (block
 	return v, nil
 }
 
+// validKey checks the prefix and the exact length of a storage key.
 func validKey(k string) bool {
 	if len(k) == 0 {
 		return false
 	}
 	switch k[:1] {
 	case balance, reserve, transfer, withdrawal:
+		// Prefix and address or issuance identifier.
 		return len(k) == 49
 	case deposit, reward:
+		// Prefix, height and address.
 		return len(k) == 57
 	case expiry:
+		// Prefix, expiry height and the key of the history record.
 		return len(k) == 58
 	case fee:
+		// Prefix and position within the fee window.
 		return len(k) == 9
 	}
 	return false
 }
 
+// WriteRecord encodes a record as key length, presence flag, key and value.
 func WriteRecord(w io.Writer, r Record) error {
 	if !validKey(r.Key) {
 		return ErrConservation
@@ -163,6 +183,7 @@ func WriteRecord(w io.Writer, r Record) error {
 	return err
 }
 
+// ReadRecord decodes one record. It returns io.EOF only at a clean boundary.
 func ReadRecord(r io.Reader) (Record, error) {
 	var buf [76]byte
 	if _, err := io.ReadFull(r, buf[:2]); err != nil {
@@ -205,6 +226,8 @@ func (v *View) UndoData(parent *View) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Undo returns the parent view. It applies the previous values recorded by
+// UndoData to a copy, so v stays valid.
 func (v *View) Undo(data []byte) (*View, error) {
 	if len(data) < MetadataSize || v.height == 0 {
 		return nil, ErrParent
