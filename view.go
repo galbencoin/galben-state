@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/big"
+	"unique"
 
 	"galben.org/node/internal/block"
 	"galben.org/node/internal/identity"
@@ -48,9 +49,40 @@ const (
 func heightKey(h uint64) string                  { return string(binary.BigEndian.AppendUint64(nil, h)) }
 func accountKey(prefix string, a Address) string { return prefix + string(a[:]) }
 
+// headerRecord keeps a complete header in memory. The producer key takes most
+// of its size, so all the headers with the same key share a single copy.
 type headerRecord struct {
-	header block.Header
-	hash   Hash
+	publicKey           unique.Handle[identity.PublicKey]
+	version             uint8
+	transactionCount    uint32
+	height              uint64
+	timestamp           uint64
+	activationTimestamp uint64
+	previousBlockHash   Hash
+	firstBlockHash      Hash
+	activityProof       [asr.ActivityProofSize]byte
+	merkleRoot          [block.MerkleRootSize]byte
+	powTarget           [block.TargetSize]byte
+	nonce               [block.NonceSize]byte
+	hash                Hash
+}
+
+func newHeaderRecord(h *block.Header, hash Hash) *headerRecord {
+	return &headerRecord{
+		publicKey: unique.Make(h.PublicKey), version: h.Version, transactionCount: h.TransactionCount,
+		height: h.Height, timestamp: h.Timestamp, activationTimestamp: h.ActivationTimestamp,
+		previousBlockHash: h.PreviousBlockHash, firstBlockHash: h.FirstBlockHash, activityProof: h.ActivityProof,
+		merkleRoot: h.MerkleRoot, powTarget: h.PowTarget, nonce: h.Nonce, hash: hash,
+	}
+}
+
+func (r *headerRecord) header() block.Header {
+	return block.Header{
+		PublicKey: r.publicKey.Value(), Version: r.version, TransactionCount: r.transactionCount,
+		Height: r.height, Timestamp: r.timestamp, ActivationTimestamp: r.activationTimestamp,
+		PreviousBlockHash: r.previousBlockHash, FirstBlockHash: r.firstBlockHash, ActivityProof: r.activityProof,
+		MerkleRoot: r.merkleRoot, PowTarget: r.powTarget, Nonce: r.nonce,
+	}
 }
 
 type View struct {
@@ -73,7 +105,7 @@ func (v *View) Header(height uint64) (block.Header, bool) {
 	if !ok {
 		return block.Header{}, false
 	}
-	return r.header, true
+	return r.header(), true
 }
 func (v *View) Balance(a Address) Amount     { n, _ := v.records.Get(accountKey(balance, a)); return n }
 func (v *View) Reserve(id ID) (Amount, bool) { return v.records.Get(reserve + string(id[:])) }
@@ -96,7 +128,7 @@ func (v *View) Ancestors() ([]asr.Ancestor, error) {
 		if !ok {
 			return nil, ErrContext
 		}
-		out[i] = asr.Ancestor{Height: h, Hash: r.hash, PreviousBlockHash: r.header.PreviousBlockHash}
+		out[i] = asr.Ancestor{Height: h, Hash: r.hash, PreviousBlockHash: r.previousBlockHash}
 	}
 	return out, nil
 }
@@ -138,7 +170,7 @@ func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 		return nil, err
 	}
 	v := &View{config: cfg, tip: b.Hash, work: new(big.Int), records: memory.New[Amount](), headers: memory.New[*headerRecord](), totals: newTotals()}
-	v.headers = v.headers.Put(heightKey(0), &headerRecord{b.Header, b.Hash})
+	v.headers = v.headers.Put(heightKey(0), newHeaderRecord(&b.Header, b.Hash))
 	ctx := b.Header.Context(cfg.ChainID)
 	for _, tx := range b.Body {
 		id, err := ctx.Hash(tx)

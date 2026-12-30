@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"galben.org/node/internal/block"
 	"galben.org/node/internal/protocol"
@@ -194,6 +195,34 @@ func TestRestoreRejects(t *testing.T) {
 		if r, err := Restore(tc.cfg, tc.meta, tc.headers, tc.scan); r != nil || !errors.Is(err, tc.want) {
 			t.Fatal(tc.name, err)
 		}
+	}
+}
+
+// The stored form of a header must keep every field while sharing the key.
+func TestHeaderRecord(t *testing.T) {
+	raw := make([]byte, block.HeaderSize)
+	for i := range raw {
+		raw[i] = byte(i%251 + 1)
+	}
+	var h block.Header
+	if _, err := binary.Decode(raw, binary.BigEndian, &h); err != nil {
+		t.Fatal(err)
+	}
+	a := newHeaderRecord(&h, Hash{1})
+	if a.header() != h || a.hash != (Hash{1}) {
+		t.Fatal("header changed")
+	}
+	h.Height++
+	b := newHeaderRecord(&h, Hash{2})
+	if a.publicKey != b.publicKey || a.header().Height == b.header().Height {
+		t.Fatal("producer key not shared")
+	}
+	h.PublicKey[0]++
+	if c := newHeaderRecord(&h, Hash{3}); c.publicKey == b.publicKey || c.header() != h || b.header() == h {
+		t.Fatal("different producers share a key")
+	}
+	if size := unsafe.Sizeof(*a); size > 448 {
+		t.Fatal("header record size", size)
 	}
 }
 

@@ -106,7 +106,7 @@ func Restore(cfg protocol.NetworkConfig, meta []byte, header func(uint64) (block
 		if h.Height != i || h.PreviousBlockHash != last || (i == 0 && hash != cfg.GenesisBlockHash) {
 			return nil, ErrParent
 		}
-		v.headers = v.headers.Put(heightKey(i), &headerRecord{h, hash})
+		v.headers = v.headers.Put(heightKey(i), newHeaderRecord(&h, hash))
 		last = hash
 		if i == v.height {
 			break

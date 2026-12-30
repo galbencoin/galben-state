@@ -197,7 +197,7 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	}
 	v.work = work
 	v.height, v.tip = h, b.Hash
-	v.headers = v.headers.Put(heightKey(h), &headerRecord{b.Header, b.Hash})
+	v.headers = v.headers.Put(heightKey(h), newHeaderRecord(&b.Header, b.Hash))
 	v.records = v.records.Put(feeKey(h), t.fees)
 	v.cleanup(block.MaxTransactionsPerBlock)
 	v.records = v.records.(tracked).View
