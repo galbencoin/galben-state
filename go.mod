@@ -17,7 +17,7 @@ require (
 	galben.org/node/internal/poas/asr v1.0.1-0.20261231110254-32e85bacf5c8
 	galben.org/node/internal/poas/pos v1.0.1-0.20261231110128-bfffc92498e7
 	galben.org/node/internal/protocol v1.0.1-0.20261231110221-a9b93eb49032
-	galben.org/node/internal/storage v1.0.1-0.20261231105900-661e08c2c503
-	galben.org/node/internal/storage/memory v1.0.1-0.20261231110144-b02162371dd6
+	galben.org/node/internal/storage v1.0.1-0.20261231175044-2603dbf404f4
+	galben.org/node/internal/storage/memory v1.0.1-0.20261231202128-ff2bad692fc3
 	galben.org/node/internal/transaction v1.0.1-0.20261231110247-a8a1b8781993
 )
