@@ -295,9 +295,27 @@ func TestRejectedBlockKeepsParent(t *testing.T) {
 		if _, err := connect(p, tc.b); !errors.Is(err, tc.want) {
 			t.Fatal(tc.name, err)
 		}
+		if tc.b != nil {
+			c, err := tc.b.Check(block.RulesFor(p.Config()))
+			if err == nil {
+				_, err = p.PrepareChecked(c)
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatal("already checked:", tc.name, err)
+			}
+		}
 		if !bytes.Equal(dump(p), before) {
 			t.Fatal("rejected block changed its parent:", tc.name)
 		}
+	}
+	if _, err := p.PrepareChecked(block.Checked{}); err != ErrParent {
+		t.Fatal("no block", err)
+	}
+	// A body checked with the rules of another network proves nothing here.
+	other := block.RulesFor(p.Config())
+	other.MaxTransactionsPerBlock--
+	if _, err := p.PrepareChecked(must(f.child(p).Check(other))); err != ErrContext {
+		t.Fatal("other rules", err)
 	}
 	f.next(t, p, pay(f.key, 6, 50, Address{3}, funds-1, 1), f.withdraw(0, 6, 50, Address{3}, monetary.GenesisInitialAmount-10_000))
 }

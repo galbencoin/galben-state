@@ -32,6 +32,8 @@ A `View` is the immutable state of one branch at one height. It can be read conc
 2. `Transition.CheckStake` and `Transition.CheckRewards` check the required stake and the exact subsidy and fee payments.
 3. `Transition.Finish` schedules deposits and rewards, checks monetary conservation and returns a `ChangeSet`.
 
+`PrepareChecked` does the same with a `block.Checked`, without checking the body again. It returns `ErrContext` if the body was checked with other rules.
+
 `Prepare` does not verify signatures, proof of work or the activity proof. Use `galben-validation` for complete block validation.
 
 Transfer timestamps must increase for each sender, and withdrawal timestamps for each recipient, while the previous entry has not expired.
@@ -46,7 +48,7 @@ Transfer timestamps must increase for each sender, and withdrawal timestamps for
 
 | Error | Cause |
 | --- | --- |
-| `ErrContext` | Missing branch data, or undo data requested from a view without change tracking |
+| `ErrContext` | Missing branch data, a body checked with other rules, or undo data requested from a view without change tracking |
 | `ErrParent` | Unexpected parent or height |
 | `ErrBalance` | Insufficient funds |
 | `ErrReserve` | Unknown issuance or insufficient genesis reserve |

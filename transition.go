@@ -94,11 +94,30 @@ func (t *Transition) entry(tx transaction.Transaction) error {
 // Prepare evaluates all payments together. A credit in this block may cover
 // a transfer, but the staker must already have the deposit and its fee.
 func (v *View) Prepare(b *block.Block) (*Transition, error) {
-	if b == nil || v.height == math.MaxUint64 || b.Header.Height != v.height+1 || b.Header.PreviousBlockHash != v.tip {
+	if !v.extends(b) {
 		return nil, ErrParent
 	}
-	if err := b.CheckBodyWithRules(block.RulesFor(v.config)); err != nil {
+	c, err := b.Check(block.RulesFor(v.config))
+	if err != nil {
 		return nil, err
+	}
+	return v.PrepareChecked(c)
+}
+
+// extends reports whether b is a child of this view.
+func (v *View) extends(b *block.Block) bool {
+	return b != nil && v.height != math.MaxUint64 && b.Header.Height == v.height+1 && b.Header.PreviousBlockHash == v.tip
+}
+
+// PrepareChecked is Prepare for a body that was already checked with the rules
+// of this network.
+func (v *View) PrepareChecked(c block.Checked) (*Transition, error) {
+	b := c.Block()
+	if !v.extends(b) {
+		return nil, ErrParent
+	}
+	if c.Rules() != block.RulesFor(v.config) {
+		return nil, ErrContext
 	}
 	// Work on a shallow copy with its own counters and key tracking.
 	next := *v
