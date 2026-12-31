@@ -19,6 +19,7 @@ A `View` is the immutable state of one branch at one height. It can be read conc
 | `Account` | Available, locked and immature balances of an address |
 | `NextFunds` | Funds available to an address at the next height |
 | `Reserve` | Remaining amount of a genesis issuance |
+| `Reserves` | Visits every genesis issuance with its remaining amount, in identifier order. The exhausted ones have zero. |
 | `TransferHistory`, `WithdrawalHistory` | Latest unexpired timestamp and expiry height of an address |
 | `Supply` | Total, net, circulating, available, locked, immature and undistributed genesis supply |
 | `Ancestors` | Activity proof window for a child block |

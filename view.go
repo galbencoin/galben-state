@@ -125,6 +125,14 @@ func (v *View) Header(height uint64) (block.Header, bool) {
 func (v *View) Balance(a Address) Amount     { n, _ := v.records.Get(accountKey(balance, a)); return n }
 func (v *View) Reserve(id ID) (Amount, bool) { return v.records.Get(reserve + string(id[:])) }
 
+// Reserves visits every genesis issuance in identifier order, with the units
+// left in it, until visit returns false. An exhausted issuance has zero units.
+func (v *View) Reserves(visit func(ID, Amount) bool) {
+	v.records.Range(reserve, prefixEnd(reserve), func(k string, n Amount) bool {
+		return visit(ID([]byte(k[len(reserve):])), n)
+	})
+}
+
 // set stores a balance and removes the entry when it reaches zero.
 func (v *View) set(k string, n Amount) {
 	if n == (Amount{}) {
