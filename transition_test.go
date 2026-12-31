@@ -98,9 +98,6 @@ func connect(p *View, b *block.Block) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Parent() != p {
-		return nil, errors.New("wrong parent")
-	}
 	return c.Result(), nil
 }
 
@@ -221,7 +218,7 @@ func TestSameBlockFunding(t *testing.T) {
 func TestStakeRequirement(t *testing.T) {
 	f := setup(t, protocol.BlockRules{})
 	p := f.climb(t, f.initial, pos.StakeActivationHeight-1)
-	required := must(pos.RequiredStake(pos.StakeActivationHeight)).Units().Int64()
+	required := must(pos.RequiredStakeFrom(pos.StakeActivationHeight, pos.StakeActivationHeight)).Units().Int64()
 	if _, err := connect(p, f.child(p, f.stake(required-1, 1))); err != ErrStake {
 		t.Fatal("insufficient stake", err)
 	}
@@ -305,27 +302,12 @@ func TestRejectedBlockKeepsParent(t *testing.T) {
 	f.next(t, p, pay(f.key, 6, 50, Address{3}, funds-1, 1), f.withdraw(0, 6, 50, Address{3}, monetary.GenesisInitialAmount-10_000))
 }
 
-func TestChangeSetRevert(t *testing.T) {
-	f := setup(t, protocol.BlockRules{})
-	tr := must(f.initial.Prepare(f.child(f.initial)))
-	if err := tr.CheckRewards(); err != nil {
-		t.Fatal(err)
-	}
-	c := must(tr.Finish())
-	if v, err := c.Revert(c.Result()); err != nil || v != f.initial {
-		t.Fatal(err)
-	}
-	if _, err := c.Revert(f.initial); err != ErrParent {
-		t.Fatal(err)
-	}
-}
-
 // The median discount starts once the fee window is full. The same chain
 // checks the ancestor window and a complete rollback from a restored view.
 func TestFeeWindowAndDeepUndo(t *testing.T) {
 	const window = monetary.SubsidyFeeWindow
 	f := setup(t, protocol.BlockRules{})
-	required := must(pos.RequiredStake(pos.StakeActivationHeight)).Units().Int64()
+	required := must(pos.RequiredStakeFrom(pos.StakeActivationHeight, pos.StakeActivationHeight)).Units().Int64()
 	views := []*View{f.initial}
 	var undo [][]byte
 	for h := uint64(1); h <= window+3; h++ {

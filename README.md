@@ -32,7 +32,7 @@ A `View` is the immutable state of one branch at one height. It can be read conc
 2. `Transition.CheckStake` and `Transition.CheckRewards` check the required stake and the exact subsidy and fee payments.
 3. `Transition.Finish` schedules deposits and rewards, checks monetary conservation and returns a `ChangeSet`.
 
-`Prepare` does not verify signatures, proof of work or the activity proof. Use `galben-validation` for complete block validation. `ChangeSet.Revert` restores the parent view.
+`Prepare` does not verify signatures, proof of work or the activity proof. Use `galben-validation` for complete block validation.
 
 Transfer timestamps must increase for each sender, and withdrawal timestamps for each recipient, while the previous entry has not expired.
 
@@ -64,7 +64,7 @@ parent View
   -> CheckStake    deposits against the minimum for the height
   -> CheckRewards  exact subsidy and fee payment
   -> Finish        schedule deposit and rewards, audit totals, add header and work
-  -> ChangeSet     Parent() and Result()
+  -> ChangeSet     Result()
 ```
 
 Nothing is published until `Finish` returns. If a step fails, the caller drops the transition and the parent view remains valid.

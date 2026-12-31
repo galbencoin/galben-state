@@ -227,5 +227,5 @@ func (t *Transition) Finish() (*ChangeSet, error) {
 	// Remove the tracking wrapper. The published view keeps the plain tree
 	// and the set of changed keys.
 	v.records = v.records.(tracked).View
-	return &ChangeSet{before: t.parent, after: v}, nil
+	return &ChangeSet{after: v}, nil
 }

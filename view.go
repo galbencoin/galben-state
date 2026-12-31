@@ -1,5 +1,4 @@
 // Package state holds branch-local views. Published views are immutable.
-// A ChangeSet retains the previous root, including absent and expired keys.
 package state
 
 import (
@@ -215,20 +214,11 @@ func Initial(cfg protocol.NetworkConfig, b *block.Block) (*View, error) {
 	return v, nil
 }
 
-// ChangeSet links a validated block's parent view with the resulting view.
-type ChangeSet struct{ before, after *View }
+// ChangeSet holds the view that results from a validated block.
+type ChangeSet struct{ after *View }
 
-// Parent returns the view before the block and Result the view after it.
-func (c *ChangeSet) Parent() *View { return c.before }
+// Result returns the view after the block.
 func (c *ChangeSet) Result() *View { return c.after }
-
-// Revert returns the parent view if current is the result of this change.
-func (c *ChangeSet) Revert(current *View) (*View, error) {
-	if c.after == nil || c.after != current {
-		return nil, ErrParent
-	}
-	return c.before, nil
-}
 
 // prefixEnd returns the exclusive upper bound of a one-byte prefix.
 func prefixEnd(prefix string) string { return string([]byte{prefix[0] + 1}) }
